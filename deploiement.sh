@@ -64,7 +64,7 @@ if [ "$ENV" = "prod" ]; then
 else
     SERVER_HOST="ip87-106-123-60.pbiaas.com"
     SERVER_IP="87.106.123.60"
-    PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINpWKssLMEpUK54808dDQc/w1aUR0WuItrg/yv18OiWt github-actions-magistick-dev"
+    PUBKEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINrxpUqHrcPS3Ag2qhi2LvsDo0nv17By0MVwaWSvA8UX github-actions-magistick-dev"
     echo "Configuration pour l'environnement DEV (${SERVER_HOST})..."
 fi
 
@@ -83,6 +83,16 @@ chown -R $DEPLOY_USER:$DEPLOY_USER /home/$DEPLOY_USER/.ssh
 
 #Sécurisation SSH (désactivation du login root)
 cp /etc/ssh/sshd_config /etc/ssh/sshd_config.bak
+
+#sshd garde la première valeur lue : on remplace toute ligne PermitRootLogin existante (même commentée),
+#y compris dans sshd_config.d qui est inclus en haut du fichier principal
+for FICHIER_SSHD in /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; do
+    if [ -f "$FICHIER_SSHD" ]; then
+        sed -i -E 's/^#?[[:space:]]*PermitRootLogin.*/PermitRootLogin no/' "$FICHIER_SSHD"
+    fi
+done
+
+#Ajout de la ligne si elle n'existait pas du tout
 if ! grep -q "^PermitRootLogin no" /etc/ssh/sshd_config; then
     echo "PermitRootLogin no" >> /etc/ssh/sshd_config
 fi
@@ -119,8 +129,10 @@ else
     MARIADB="Une erreur est survenue lors de l'installation de MariaDB :("
 fi
 
-#Installation de nodejs et npm
-if apt install nodejs npm -y; then
+#Installation de Node.js 22 (avec npm) depuis le dépôt NodeSource
+#Next 16 exige Node >= 20.9, la version fournie par apt est trop ancienne
+apt install -y curl ca-certificates
+if curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt install -y nodejs; then
     npm install -g pm2 #Installation de PM2 (Process Manager) qui permet de faire tourner le site en permanence et le reboot si besoin
     NODEJS="Node.js installé avec succès :) !"
 else
@@ -152,12 +164,42 @@ sudo -u admin bash -c "
 cd /home/admin
 rm -rf magistick
 git clone https://github.com/aymonier-elias/magistick.git
-cd magistick
+"
+
+#Création du .env.local selon l'environnement (mêmes noms que les secrets GitHub : DEV_* ou PROD_*)
+echo "Création du fichier .env.local (${ENV})..."
+if [ "$ENV" = "prod" ]; then PREFIXE="PROD"; else PREFIXE="DEV"; fi
+
+#Demande les valeurs manquantes sans les afficher à l'écran
+for CLE in WC_URL WC_CONSUMER_KEY WC_CONSUMER_SECRET; do
+    NOM="${PREFIXE}_${CLE}"
+    if [ -z "${!NOM}" ]; then
+        read -rsp "Valeur de ${NOM} : " "$NOM"; echo
+    fi
+done
+
+FICHIER_ENV="/home/admin/magistick/.env.local"
+URL_VAR="${PREFIXE}_WC_URL"; KEY_VAR="${PREFIXE}_WC_CONSUMER_KEY"; SECRET_VAR="${PREFIXE}_WC_CONSUMER_SECRET"
+(
+    umask 077 #fichier lisible uniquement par son propriétaire
+    printf 'WC_URL=%s\nWC_CONSUMER_KEY=%s\nWC_CONSUMER_SECRET=%s\n' \
+        "${!URL_VAR}" "${!KEY_VAR}" "${!SECRET_VAR}" > "$FICHIER_ENV"
+    if [ "$ENV" = "prod" ]; then
+        echo "NODE_ENV=production" >> "$FICHIER_ENV"
+    fi
+)
+chown admin:admin "$FICHIER_ENV"
+
+sudo -u admin bash -c "
+cd /home/admin/magistick
 npm i
 npm run build
 pm2 start npm --name 'magistick' -- start
 pm2 save
 "
+
+#Création du service systemd qui relance PM2 (et donc le site) au démarrage du VPS, avec l'utilisateur admin
+pm2 startup systemd -u admin --hp /home/admin
 
 #Initialisation des variables de sécurisation + phpmyadmin pour la bdd
 SECURITE=""
@@ -429,6 +471,22 @@ if [ ! -f /var/www/html/wordpress/wp-config.php ]; then
       --dbhost=localhost \
       --path=/var/www/html/wordpress \
       --allow-root
+fi
+
+#Installation de WordPress et WooCommerce si le site n'est pas encore installé (cas du DEV : la PROD le fait lors de la restauration)
+#Sans ça, WP-CLI refuse d'installer ou d'activer les plugins qui suivent
+if ! wp core is-installed --path=/var/www/html/wordpress --allow-root; then
+    echo "Installation de WordPress (site vierge)..."
+    wp core install \
+      --url="https://${SERVER_HOST}" \
+      --title="Magistick" \
+      --admin_user="admin" \
+      --admin_password="$1" \
+      --admin_email="ledig.ines@gmail.com" \
+      --path=/var/www/html/wordpress \
+      --allow-root
+
+    wp plugin install woocommerce --activate --path=/var/www/html/wordpress --allow-root || true
 fi
 
 #Installation du plugin de 2FA
