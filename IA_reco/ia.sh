@@ -7,16 +7,16 @@ NUMPY_VERSION="2.4.6"
 IP_PROD="87.106.3.165"
 IP_DEV="87.106.123.60"
 DOSSIER_APP="/var/www/api-reco"
-DOSSIER_ACTUEL="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" #récupérer le chemin du dossier où est ce script
+BASE_URL="https://raw.githubusercontent.com/inesldg/Scripts_SAE501/main/IA_reco" #récupérer le chemin du dossier où est ce script
 
 echo "Installation de Python..."
 apt-get update -qq #actualisation des logiciels dispo sur le vps
 apt-get install -y -qq python3-venv curl #installation python avec paquet pour créer environnement virtuels
 
-echo "Copie de app_reco.py et reco.pkl dans $DOSSIER_APP..."
+echo "Téléchargement de app_reco.py et reco.pkl dans $DOSSIER_APP..."
 mkdir -p "$DOSSIER_APP" #on crée le dossier api-reco dans www, et on y copie les fichiers présents dans le github
-cp "$DOSSIER_ACTUEL/app_reco.py" "$DOSSIER_APP/app_reco.py"
-cp "$DOSSIER_ACTUEL/reco.pkl" "$DOSSIER_APP/reco.pkl"
+curl -sSL "$BASE_URL/app_reco.py" -o "$DOSSIER_APP/app_reco.py"
+curl -sSL "$BASE_URL/reco.pkl" -o "$DOSSIER_APP/reco.pkl"
 
 echo "Installation des librairies Python..."
 python3 -m venv "$DOSSIER_APP/venv" #création envioronment virtuel python
